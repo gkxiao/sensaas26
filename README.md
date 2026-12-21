@@ -21,7 +21,10 @@ sensaas26/
 ├── sensaas-bioisostere/    # 生物电子等排体流程（Perl 驱动 + Python 组件），已打补丁，*.pl 全部原样保留
 ├── sensaas-py/             # 纯 Python 版 SENSAAS，已打补丁
 ├── sensaas-flex/           # 柔性/片段重组版 SENSAAS，已打补丁
-└── patches/                # 4 个仓库相对上游 main 的 `git apply` 可用 diff
+├── patches/                # 4 个仓库相对上游 main 的 `git apply` 可用 diff
+└── sensaas_extras/         # 可选：并行加速封装（不改上游源码）
+    ├── meta-sensaas-par.py # 按 source 片段并行的 meta-sensaas 封装
+    └── README.md
 ```
 
 ## 2. 安装环境（两步）
@@ -63,6 +66,20 @@ cd sensaas-py    && python sensaas.py sdf examples/IMATINIB.sdf sdf examples/IMA
 cd sensaas-flex  && python sensaasflex.py examples/P04035-7.sdf examples/P04035-7-confs1.sdf
 cd sensaas       && python sensaas.py ...   # 需要可执行的 ./nsc
 ```
+
+### 3.1 并行加速（可选，`sensaas_extras/meta-sensaas-par.py`）
+
+`meta-sensaas.py` 的数据库模式（`-l`）按 source 分子串行循环，而单次 `sensaas.py` 调用内部已由 Open3D 多线程
+（128 核机上单次 `optim` wall 5.6 s、占 ~70 核）。`sensaas_extras/meta-sensaas-par.py` 在不改上游源码的前提下，
+把 source 拆成单分子、为每个分子建独立工作目录并发调用 `meta-sensaas.py`，再按原顺序合并
+`catsensaas.sdf` / `matrix-sensaas.txt` / `bestsensaas.sdf`：
+
+```bash
+python sensaas_extras/meta-sensaas-par.py referencex.sdf filterx.sdf -s mean -l 2 -p 16
+```
+
+实测（6 片段，`-s mean -l 2`）：串行 44.5 s → `-p 6` 8.0 s（5.6×）；`-p 24` 吞吐等效 11.2×（128 核机）。
+推荐 `-p 16~24`（每 worker ~0.25 GB 内存）。分数随 `randomizesdf` 随机流有小幅波动，属预期。详见 `sensaas_extras/README.md`。
 
 ## 4. 相对上游的改动
 
