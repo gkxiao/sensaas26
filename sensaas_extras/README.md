@@ -2,6 +2,10 @@
 
 本目录放**不改动上游源码**的外围封装。目前只有 1 个：`meta-sensaas-par.py`（按 source 片段并行）。
 
+> **注意（2026-12-21 更新）**：`meta-sensaas.py` 现已**内置 `-p n`**（见根目录 README §3.1 / §4.1 H），
+> `sensaas-bioisostere.pl` 全流程自动并行（默认 `min(16, CPU核数//8)`，用 `$SENSAAS_PARALLEL` 或 `-p n` 覆盖）。
+> 本封装**不再必需**，仅在你想用未打补丁的原始 `meta-sensaas.py` 时使用；两者算法与输出格式一致。
+
 ## meta-sensaas-par.py：并行的 `meta-sensaas.py`
 
 ### 为什么要它

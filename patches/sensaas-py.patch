@@ -92,10 +92,88 @@ new mode 100755
 diff --git a/meta-sensaas.py b/meta-sensaas.py
 old mode 100644
 new mode 100755
-index 0258f2c..51e3600
+index 0258f2c..fc37f2c
 --- a/meta-sensaas.py
 +++ b/meta-sensaas.py
-@@ -64,10 +64,10 @@ sensaasexe=re.sub('meta-sensaas\.py','',sensaasexe)
+@@ -1,22 +1,25 @@
+ #!/usr/bin/python3.7
+ 
+-#execute ./<>.py sdf_file_target sdf_file_source -r nb -s score_type -l x
++#execute ./<>.py sdf_file_target sdf_file_source -r nb -s score_type -l x -p n
+ # -r ; number_of_repeats (used only on first molecule target and first molecule source sdf)
+ # -s ; score_type { source target mean }
+ # -l ; loop over x in case of database mode (not used with -r nb)
++# -p ; number of source molecules computed concurrently in database mode
++#      (-p 1 = serial; omitted/0 = $SENSAAS_PARALLEL if set, else auto)
+ 
+ import os, sys
+ import re
+ from sys import platform
+ import math
+ import random
++import shutil, subprocess, tempfile, time
+ 
+ ARGV=[]
+ try:
+     ARGV.append(sys.argv[1])
+     filesdf=ARGV[0]
+ except:
+-    print('usage: meta-sensaas.py sdf-target-file-name sdf-source-file-name -r nb -s score_type -l x\noption -r: nb is an integer\noption -s: { source target mean }\noption -l: x is an integer')
++    print('usage: meta-sensaas.py sdf-target-file-name sdf-source-file-name -r nb -s score_type -l x -p n\noption -r: nb is an integer\noption -s: { source target mean }\noption -l: x is an integer\noption -p: number of concurrent workers in database mode (1 = serial)')
+     quit()
+ 
+ # sys.argv[0] is the name of the program itself
+@@ -28,32 +31,23 @@ score_type="source"
+ repeat=1
+ rmsdthreshold=3
+ loop=1
+-
+-nbarg=len(sys.argv)
+-#print ("nb arg %s" % nbarg)
+-if(nbarg==5):
+-    if(sys.argv[3]=="-s"):
+-        if(sys.argv[4]=="mean" or sys.argv[4]=="source" or sys.argv[4]=="target"):
+-            score_type=sys.argv[4]
+-    if(sys.argv[3]=="-r"):
+-        repeat=int(sys.argv[4])
+-    if(sys.argv[3]=="-l"):
+-        loop=int(sys.argv[4])
+-if(nbarg==7):
+-    if(sys.argv[3]=="-s"):
+-        if(sys.argv[4]=="mean" or sys.argv[4]=="source" or sys.argv[4]=="target"):
+-            score_type=sys.argv[4]
+-    if(sys.argv[3]=="-r"):
+-        repeat=int(sys.argv[4])
+-    if(sys.argv[3]=="-l"):
+-        loop=int(sys.argv[4])
+-    if(sys.argv[5]=="-s"):
+-        if(sys.argv[6]=="mean" or sys.argv[6]=="source" or sys.argv[6]=="target"):
+-            score_type=sys.argv[6]
+-    if(sys.argv[5]=="-r"):
+-        repeat=int(sys.argv[6])
+-    if(sys.argv[5]=="-l"):
+-        loop=int(sys.argv[6])
++nproc=0        # -p n: concurrent workers for database mode; 0 = auto
++
++#options may be given in any order: -s score_type | -r nb | -l x | -p n
++argi=3
++while(argi < len(sys.argv)-1):
++    opt=sys.argv[argi]
++    val=sys.argv[argi+1]
++    if(opt=="-s"):
++        if(val=="mean" or val=="source" or val=="target"):
++            score_type=val
++    elif(opt=="-r"):
++        repeat=int(val)
++    elif(opt=="-l"):
++        loop=int(val)
++    elif(opt=="-p"):
++        nproc=int(val)
++    argi=argi+2
+ 
+ # sys.argv[0] is the name of the program itself
+ sensaasexe=sys.argv[0]
+@@ -64,10 +58,10 @@ sensaasexe=re.sub('meta-sensaas\.py','',sensaasexe)
  whichexe='linux'
  if(whichexe in platform):
      # linux
@@ -108,6 +186,151 @@ index 0258f2c..51e3600
  else:
      #windows
      sensaasexe="python " + sensaasexe+ "sensaas.py"
+@@ -283,6 +277,144 @@ if(repeat > 1):
+ if(verbose==1):
+     print ("nb of calculations with score_type %s = %s (%s repeats)" % (score_type,nbcalc,repeat))
+ 
++####################################################################
++# Parallel mode (database mode, 1 target and several source molecules)
++# -p n  : run n source molecules concurrently, each one in its own working
++#         directory and its own meta-sensaas.py process (which itself runs
++#         sensaas.py = already multithreaded Open3D).
++# -p 1  : serial (original behaviour).  -p omitted: $SENSAAS_PARALLEL if set,
++#         else auto = min(16, cpu_count//8) (>=1).
++# Only the order in which the random re-orientation draws happen differs from
++# the serial run (randomizesdf), so scores may fluctuate slightly, like any
++# repeated run. Outputs are concatenated in source order: identical files.
++
++if(nproc==0):
++    envp=os.environ.get("SENSAAS_PARALLEL","").strip()
++    if(envp.isdigit()):
++        nproc=int(envp)
++if(nproc<=0):
++    nproc=max(1, min(16, (os.cpu_count() or 1)//8))
++
++def split_sdf_mols(fsdf, outdir):
++    #same split rule as searchsdfi(): blocks end at '$$$$' lines
++    blocks=[]
++    cur=[]
++    fh=open(fsdf,'r')
++    for line in fh:
++        cur.append(line)
++        if("$$$$" in line):
++            blocks.append("".join(cur))
++            cur=[]
++    fh.close()
++    if(len(cur)>0):
++        blocks.append("".join(cur)+"\n$$$$\n")
++    paths=[]
++    for j in range(len(blocks)):
++        wdir=os.path.join(outdir, "w%d" % (j+1))
++        os.makedirs(wdir, exist_ok=True)
++        p=os.path.join(wdir, "one.sdf")
++        of=open(p,'w')
++        of.write(blocks[j])
++        of.close()
++        paths.append(p)
++    return paths
++
++def run_parallel(tgt, src, nbs, nproc, score_type, loop):
++    t0=time.time()
++    tgt_abs=os.path.abspath(tgt)
++    meta_abs=os.path.abspath(__file__)
++    work=tempfile.mkdtemp(prefix=".sensaas_par_", dir=os.getcwd())
++    ones=split_sdf_mols(src, work)
++    n=len(ones)
++    logs=[os.path.join(work, "w%d" % (j+1), "out.log") for j in range(n)]
++    cenv=dict(os.environ)
++    cenv["PATH"]=os.path.dirname(sys.executable)+os.pathsep+cenv.get("PATH","")
++    todo=list(range(1,n+1))
++    running=[]
++    P=min(nproc, n)
++    try:
++        while(todo or running):
++            while(todo and len(running)<P):
++                j=todo.pop(0)
++                wdir=os.path.join(work, "w%d" % j)
++                cmd=[sys.executable, meta_abs, tgt_abs, "one.sdf",
++                     "-s", score_type, "-l", str(loop), "-p", "1"]
++                fh=open(logs[j-1],"wb")
++                pr=subprocess.Popen(cmd, cwd=wdir, env=cenv, stdout=fh, stderr=fh)
++                running.append((j,pr,fh))
++            time.sleep(0.02)
++            for item in running[:]:
++                j,pr,fh=item
++                if(pr.poll() is not None):
++                    fh.close()
++                    running.remove(item)
++        #merge in source order: catsensaas.sdf / matrix-sensaas.txt / bestsensaas.sdf
++        scores=[]
++        best_score=-1.0
++        best_j=1
++        catout=open("catsensaas.sdf","w")
++        for j in range(1,n+1):
++            wdir=os.path.join(work, "w%d" % j)
++            s=None
++            mfile=os.path.join(wdir, "matrix-sensaas.txt")
++            if(os.path.isfile(mfile)):
++                mf=open(mfile,'r')
++                txt=mf.read().strip()
++                mf.close()
++                if(txt!=""):
++                    s=txt.split()[0]
++            fail=False
++            if(s is None):
++                s="0.000"
++                fail=True
++            scores.append(s)
++            catf=os.path.join(wdir, "catsensaas.sdf")
++            if((not fail) and os.path.isfile(catf) and os.path.getsize(catf)>0):
++                cf=open(catf,'r')
++                catout.write(cf.read())
++                cf.close()
++            else:
++                cf=open(ones[j-1],'r')
++                catout.write(cf.read())
++                cf.close()
++            if(float(s)>best_score):
++                best_score=float(s)
++                best_j=j
++        catout.close()
++        mf=open("matrix-sensaas.txt","w")
++        for s in scores:
++            mf.write(" %s" % s)
++        mf.write("\n")
++        mf.close()
++        bsrc=os.path.join(work, "w%d" % best_j, "bestsensaas.sdf")
++        if(os.path.isfile(bsrc) and os.path.getsize(bsrc)>0):
++            shutil.copyfile(bsrc, "bestsensaas.sdf")
++        #print per-molecule outputs in source order (as in the serial run)
++        for j in range(1,n+1):
++            if(os.path.isfile(logs[j-1])):
++                lf=open(logs[j-1],'r', errors="replace")
++                sys.stdout.write(lf.read())
++                lf.close()
++        #summary line (same format as the serial branch)
++        bg=0.0
++        bh=0.0
++        lf=open(logs[best_j-1],'r', errors="replace")
++        for line in lf:
++            m=re.search("gfithfit= ([0-9.]+) gfit= ([0-9.]+) hfit= ([0-9.]+)", line)
++            if(m):
++                bg=float(m.group(2))
++                bh=float(m.group(3))
++        lf.close()
++        print("parallel mode: %d source molecules, -p %d, %.1f s" % (n, P, time.time()-t0))
++        print("gfithfit= %.3f gfit= %.3f hfit= %.3f (target %d ; source %d ; outputs: %s, %s and %s)" % (best_score,bg,bh,1,best_j,"bestsensaas.sdf","catsensaas.sdf","matrix-sensaas.txt"))
++    finally:
++        shutil.rmtree(work, ignore_errors=True)
++    return
++
++if(nproc > 1 and repeat == 1 and nbs > 1 and nbt == 1):
++    run_parallel(target, source, nbs, nproc, score_type, loop)
++    sys.exit(0)
++
+ #scores of source
+ scoregfithfit=[]
+ scoregfit=[]
 diff --git a/sensaas.py b/sensaas.py
 old mode 100644
 new mode 100755
