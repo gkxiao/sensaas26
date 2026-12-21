@@ -18,6 +18,12 @@ if [ -z "${PYTHONWARNINGS:-}" ]; then
 fi
 SH
 
+# 2b) site-level safety net: also silence them when the env python is called by
+#     absolute path / `conda run` without activation (respects a user-set PYTHONWARNINGS).
+PTH="$(python -c 'import site; print(site.getsitepackages()[0])')/zz_sensaas_silence.pth"
+echo 'import os, warnings; os.environ.get("PYTHONWARNINGS") or warnings.filterwarnings("ignore", category=SyntaxWarning)' > "$PTH"
+echo "wrote $PTH"
+
 # 3) self-check
 python - <<'PY'
 import sys, numpy, rdkit, open3d

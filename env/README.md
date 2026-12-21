@@ -68,8 +68,9 @@ dependencies:
    否则空 `label4` 点云与 RANSAC mutual-filter 会刷出大量无害的 `[Open3D WARNING]`（旧版不打印这些）。
 4. **rdkit 2026 绑定语义**：`utils/rdkit-symmFitRMSD.py`（bioisostere 与 flex 各一份）里 `Chem.rdMolAlign.GetAlignmentTransform(prb, ref, atomMap=None)`
    在新版 rdkit 会把 `None` 当序列而报 `ValueError: sequence does not support length query` → 改为 `amap is None` 时**不传** `atomMap`。
-5. **环境级噪声过滤**：`$CONDA_PREFIX/etc/conda/activate.d/sensaas_py313_compat.sh` 设 `PYTHONWARNINGS=ignore::SyntaxWarning`；
-   老代码里有 94 处 `'\s+'`、`'\.'` 之类的非法转义（Python 3.12+ 会打印 94 行 SyntaxWarning），不改源码、只在激活该环境时静音（如果用户自己设置了 `PYTHONWARNINGS` 则不覆盖）。
+5. **环境级噪声过滤（两道）**：老代码里有 94 处 `'\s+'`、`'\.'` 之类的非法转义（Python 3.12+ 每次 import 打印几十行 SyntaxWarning），不改源码、只在环境层面静音（用户自己设置了 `PYTHONWARNINGS` 则不覆盖）：
+   - `$CONDA_PREFIX/etc/conda/activate.d/sensaas_py313_compat.sh` 设 `PYTHONWARNINGS=ignore::SyntaxWarning`（`mamba activate` 后生效）；
+   - `site-packages/zz_sensaas_silence.pth` 里 `warnings.filterwarnings("ignore", category=SyntaxWarning)`（用绝对路径直接调 env python、`conda run -n sensaas26` 等不经过激活的调用也静音）。
 
 补丁**向后兼容旧环境**：用旧环境 `sensaas` 复测 `sensaas-py`（1.987）与 `sensaasCICP.py`（0.296）结果与补丁前一致。
 
