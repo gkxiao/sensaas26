@@ -4,7 +4,8 @@
 迁移到 **Python 3.13 + RDKit 2026.09.2 + NumPy 2.5.5 + Open3D 0.20.0** 的版本，附带环境配方（`env/`）与改动补丁（`patches/`）。
 
 - 原始项目作者：SENSAAS 团队（Univ. Côte d'Azur / IPMC / I3S），DOI: 10.1016/j.ejmech.2026.119041 等。
-  本仓库**仅提供兼容性修改**（环境配方、小补丁、5 个 Perl 脚本的 Python 移植），原始代码版权归原作者。
+  本仓库**仅提供兼容性修改**（环境配方 + 小补丁），原始代码版权归原作者。
+- **Perl 脚本保持上游原样，未做任何迁移/重写**（conda-forge 的 perl 5.44 已在环境中）。
 - 旧环境（Python 3.7 / rdkit-pypi 2022.9.5 / Open3D 0.12）不再需要；本仓库版本在功能上与之等价（数值结果见 §5）。
 
 ## 1. 目录结构
@@ -17,10 +18,10 @@ sensaas26/
 │   ├── install.sh          # pip 安装 + 写 activate.d 噪声过滤 + 自检
 │   └── README.md           # 新旧环境对照、补丁缘由、验证记录（详细版）
 ├── sensaas/                # 原始 SENSAAS（nsc 生成 vdW 点云 + FPFH/RANSAC + Colored-ICP），已打补丁
-├── sensaas-bioisostere/    # 生物电子等排体流程；含 5 个 Perl 脚本的 Python 移植（*.py），原 *.pl 保留
+├── sensaas-bioisostere/    # 生物电子等排体流程（Perl 驱动 + Python 组件），已打补丁，*.pl 全部原样保留
 ├── sensaas-py/             # 纯 Python 版 SENSAAS，已打补丁
 ├── sensaas-flex/           # 柔性/片段重组版 SENSAAS，已打补丁
-└── patches/                # 3 个 git 仓库的 `git diff` 补丁（sensaas-bioisostere 上游无 .git，改动见 §4）
+└── patches/                # 4 个仓库相对上游 main 的 `git apply` 可用 diff
 ```
 
 ## 2. 安装环境（两步）
@@ -40,21 +41,20 @@ Python ≥ 3.12 下的告警（只影响告警，不影响行为）。
 > 不需要 `--no-deps`：Open3D 0.12 时代的元数据依赖问题在 0.20 已修复。
 > 注意 `mamba env create` 遇到同名环境会**先删后建**，别对已装好的环境重复执行。
 
-## 3. 运行
+## 3. 运行（bioisostere 官方示例，与上游用法一致，仍是 perl 驱动）
 
 ```bash
 cd sensaas-bioisostere
-# 1) 把参考分子拆成片段 -> 生成 lib1.sdf / make_fgts_aggreg.sdf（此步仍用 perl，尚未移植）
+# 1) 把参考分子拆成片段 -> 生成 lib1.sdf / make_fgts_aggreg.sdf
 perl lea3d-MAKE_FGTS_LIB.pl examples/7jjg_B_VCD.sdf examples/list-atoms-7jjg_B_VCD
-# 2) 官方示例（AZ20 -> AD1058，筛 db/test.sdf 的 9 个片段），约 80 s
-python sensaas-bioisostere.py examples/7jjg_B_VCD.sdf lib1.sdf 2 db/test.sdf
+# 2) 筛 db/test.sdf 的 9 个片段（AZ20 -> AD1058），约 80 s
+perl sensaas-bioisostere.pl examples/7jjg_B_VCD.sdf lib1.sdf 2 db/test.sdf
 ```
 
 - 第 1 步输出 `lib1.sdf`（4 个片段，第 2 个即要替换的片段）。
 - 结果写入 `db/test.sdf`，每条记录带 `> <SENSAAS-SCORE>` 数据块；同时输出
   `bioisosteres-lib-score.txt`、`ordered-bioisosteres-lib-score.txt` 等排序文件。
-- 本仓库的 `sensaas-bioisostere.py` 是 perl 驱动 `sensaas-bioisostere.pl` 的 Python 移植版：
-  整条 bioisostere 主流程**除 `lea3d-MAKE_FGTS_LIB.pl`（生成 `lib1.sdf` 的步骤）外不再调用 Perl**。
+- 所有 `*.pl` 与上游逐字节一致（只改了 1 处编码 bug，见 §4.1 B）。
 
 其余工具照常：
 
@@ -79,30 +79,15 @@ cd sensaas       && python sensaas.py ...   # 需要可执行的 ./nsc
 | G | 环境级 | Python 3.13 对 94 处非 raw 正则字面量告警 | `activate.d` 里设 `PYTHONWARNINGS=ignore::SyntaxWarning` |
 
 细节与逐条原因见 `env/README.md`。4 个仓库的补丁都在 `patches/`（`sensaas.patch`、`sensaas-py.patch`、`sensaas-flex.patch`、
-`sensaas-bioisostere.patch`，均为相对上游 `main` 的 `git apply` 可用 diff；新增的 5 个 `.py` 移植文件不含在 patch 里，已在目录中）。
-`sensaas-bioisostere.patch` 对应上游 `3e07223`（2026-06-12），回放前先 `git apply --check`。
+`sensaas-bioisostere.patch`，均可 `git apply` 回放到上游 `main`）。`sensaas-bioisostere.patch` 对应上游 `3e07223`（2026-06-12），
+回放前先 `git apply --check`。
 
-### 4.2 Perl → Python 移植（5 个脚本）
+### 4.2 Perl 部分
 
-| Python 版 | 对应 Perl | 说明 |
-|---|---|---|
-| `sensaas-bioisostere.py` | `sensaas-bioisostere.pl` (154 行) | 驱动脚本；把 `perl $leaexe/xxx.pl` 全部换为 `[sys.executable, xxx.py]` |
-| `ordered_catsensaas_filtered.py` | `lea3d-ordered-catsensaas-filtered.pl` (542 行) | 片段排序 + 锚点距离判据（单锚 `distmax=1.0 Å`，多锚 `3.5 Å`），重写 POINTS/ORIGIN |
-| `lea3d_conformers.py` | `lea3d-conformers.pl` | 拆 SDF → 逐个 `rdkit-min-iter-long.py` / `rdkit-confs.py` → 合并 `<name>3D.sdf` |
-| `adddatablocksensaas.py` | `adddatablocksensaas.pl` | 写 `> <SENSAAS-SCORE>` 数据块 |
-| `stripsdf.py` | `stripsdf.pl` | 删除指定字段的数据块并输出 |
+**未改动**：所有 `*.pl`（含碎片拆分/重组引擎 `lea3d-MAKE_FGTS.pl`、`lea3d-LINK_2MOL.pl` 等 11 个文件）保持上游原样，
+唯一改动是 §4.1 B 那一处 en-dash → `-` 的字符 bug。运行依赖 conda-forge 的 `perl`（5.44，已写入 `environment.yml`）。
 
-等价性验证（与 Perl 版**逐字节一致**）：`ordered-filter`（传 3 个 X 参数 / 缺省第 4 参数两种调用）、`stripsdf`、
-`adddatablocksensaas`、`lea3d_conformers`（`rdkitmin` 与 `rdkit` 两种模式）。
-端到端 `python sensaas-bioisostere.py` 与 Perl 驱动耗时相当（80 s vs 81 s），top-1 完全相同。
-
-**仍保留 Perl 的部分**：碎片拆分/重组引擎共 6 个脚本
-`lea3d-MAKE_FGTS_LIB.pl`、`lea3d-MAKE_FGTS_AGGREG.pl`、`lea3d-MAKE_FGTS.pl`(2629 行)、
-`lea3d-LINK_2MOL.pl`(1161 行)、`lea3d-CYCLE_SDF.pl`、`lea3d-combination.pl`。
-它们不依赖任何 CPAN 模块，被 `sensaas-flex` 的 `dotspdb2fgts()` / `scorerecombination()` 与生成 `lib1.sdf` 的步骤调用。
-所以 **`perl` 仍在依赖列表里**（conda-forge 的 perl 5.44）。
-
-## 5. 验证结果（sensaas26 实测）
+## 5. 验证结果（sensaas26 实测，perl 脚本原样）
 
 | 测试 | 结果 | 旧环境 |
 |---|---|---|
@@ -110,10 +95,10 @@ cd sensaas       && python sensaas.py ...   # 需要可执行的 ./nsc
 | `sensaas`（nsc）IMATINIB | **1.996** | 1.996（README 1.996） |
 | `sensaasCICP` | **0.296** | 0.296 |
 | `sensaas-flex` P04035-7 | 0.589 → **0.888** | 0.588 → 0.899（轮次随机，初值相同） |
-| `sensaas-bioisostere` 官方示例 | 4 个结果 **1.548 / 0.856 / 0.752 / 0.679**，top-1 = `C[C@@H]1COCCN1c1cc(S(C)(=O)=O)nc(-c2cccc3[nH]ccc23)n1` | 1 取 2 结构一致（80 s） |
+| `sensaas-bioisostere` 官方示例 | 4 个结果，top-1 稳定 **1.54–1.55**（`C[C@@H]1COCCN1c1cc(S(C)(=O)=O)nc(-c2cccc3[nH]ccc23)n1`），其余随 `randomizesdf` 波动 | top-1/top-2 结构一致（80 s） |
 | `rdkit-confs.py` / `rdkit-min-iter(-long).py` / `CalcLigRMSD.py` / `rdkit-symmFitRMSD.py` | 通过 | 通过 |
 
 ## 6. 许可与致谢
 
 代码来自 SENSAAS 团队公开仓库（`SENSAAS/sensaas`、`SENSAAS/sensaas-bioisostere`、`SENSAAS/sensaas-py`、`SENSAAS/sensaas-flex`），
-请遵循上游各自许可（`LICENSE` / `LICENSE.pdf`）。本仓库的补丁与移植脚本同样按上游许可分发。
+请遵循上游各自许可（`LICENSE` / `LICENSE.pdf`）。本仓库的补丁同样按上游许可分发。
