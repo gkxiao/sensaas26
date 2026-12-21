@@ -1,0 +1,19 @@
+# SENSAAS modern stack (verified on linux-64, glibc 2.39 / Ubuntu 24.04)
+#   python 3.13 + rdkit 2026.09.2 (conda-forge) + numpy 2.5.5 + open3d 0.20.0 + perl
+# Usage:
+#   mamba env create -n sensaas26 -f environment.yml -y
+#   mamba activate sensaas26
+#   bash install.sh
+# NOTE: open3d 0.20.0 is the newest release with wheels and it stops at cp313,
+#       therefore Python is pinned to 3.13 (NOT 3.15 as in rdkit_dev).
+name: sensaas26
+channels:
+  - conda-forge
+dependencies:
+  - python=3.13
+  - rdkit=2026.09.2
+  - numpy=2.5.5
+  - perl
+  - pip
+  - pip:
+      - open3d==0.20.0

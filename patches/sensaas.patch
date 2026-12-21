@@ -1,0 +1,76 @@
+diff --git a/GCICP.py b/GCICP.py
+index 55828e5..938532e 100644
+--- a/GCICP.py
++++ b/GCICP.py
+@@ -3,6 +3,11 @@
+ import os, sys
+ import math
+ import open3d as o3d
++try:
++    # keep logs readable: Open3D >=0.15 prints benign warnings (empty label clouds, mutual filter)
++    o3d.utility.set_verbosity_level(o3d.utility.VerbosityLevel.Error)
++except Exception:
++    pass
+ import numpy as np
+ 
+ def preprocess_point_cloud(pcd, voxel_size):
+@@ -68,10 +73,18 @@ def colored_point_cloud(source_down,target_down,globaltran,voxel_size):
+     #    o3d.registration.ICPConvergenceCriteria(relative_fitness = 1e-6,
+     #    relative_rmse = 1e-6, max_iteration = max_iter),lambda_geometric=0.8)
+     #open0.12 with keeping explicit lamda
+-    result = o3d.pipelines.registration.registration_colored_icp(source_down, target_down,radius, globaltran,
+-            o3d.pipelines.registration.TransformationEstimationForColoredICP(lambda_geometric=0.8),
+-            o3d.pipelines.registration.ICPConvergenceCriteria(relative_fitness = 1e-6,
+-                relative_rmse = 1e-6, max_iteration = max_iter))
++    try:
++        result = o3d.pipelines.registration.registration_colored_icp(source_down, target_down,radius, globaltran,
++                o3d.pipelines.registration.TransformationEstimationForColoredICP(lambda_geometric=0.8),
++                o3d.pipelines.registration.ICPConvergenceCriteria(relative_fitness = 1e-6,
++                    relative_rmse = 1e-6, max_iteration = max_iter))
++    except RuntimeError:
++        # Open3D >= 0.15 raises "No correspondences found between source and target
++        # pointcloud" where 0.12 returned an identity update (i.e. kept the init transform).
++        class _InitResult(object):
++            pass
++        result = _InitResult()
++        result.transformation = globaltran
+     return result
+ 
+ def gcicp_registration(spcd,tpcd,threshold,output,pcds2,pcds3,pcds4,pcdt2,pcdt3,pcdt4,Slabel2,Slabel3,Slabel4):
+diff --git a/SavePDBtran.py b/SavePDBtran.py
+index 04a2764..204f2d5 100644
+--- a/SavePDBtran.py
++++ b/SavePDBtran.py
+@@ -45,9 +45,9 @@ def save_trans_pdb(PDBfile,tran,output):
+         if(tabLine[0]=="HETATM" or tabLine[0]=="ATOM"):
+             line=getstr[compt]
+             #print(line)
+-            x=str('%5.3f' % (xyz_tran[compt2,[0]]))
+-            y=str('%5.3f' % (xyz_tran[compt2,[1]]))
+-            z=str('%5.3f' % (xyz_tran[compt2,[2]]))
++            x=str('%5.3f' % (xyz_tran[compt2,0]))
++            y=str('%5.3f' % (xyz_tran[compt2,1]))
++            z=str('%5.3f' % (xyz_tran[compt2,2]))
+             #char 30 to 53 (begin at 0)
+             coord=str('%8s%8s%8s' % (x,y,z))
+             line2="".join((line[:30],coord,line[54:]))
+diff --git a/SaveSDFtran.py b/SaveSDFtran.py
+index 623a5ad..f597117 100644
+--- a/SaveSDFtran.py
++++ b/SaveSDFtran.py
+@@ -59,9 +59,9 @@ def save_trans_sdf(SDFfile,tran,output):
+             line=""
+             tabLine=re.split(' +', getstr[compt].strip())
+             #print(tabLine)
+-            tabLine[0]=str('%5.3f' % (xyz_tran[compt2,[0]]))
+-            tabLine[1]=str('%5.3f' % (xyz_tran[compt2,[1]]))
+-            tabLine[2]=str('%5.3f' % (xyz_tran[compt2,[2]]))
++            tabLine[0]=str('%5.3f' % (xyz_tran[compt2,0]))
++            tabLine[1]=str('%5.3f' % (xyz_tran[compt2,1]))
++            tabLine[2]=str('%5.3f' % (xyz_tran[compt2,2]))
+             #print(tabLine)
+             line=line + str('%10s%10s%10s' % (tabLine[0],tabLine[1],tabLine[2]))
+             elt=tabLine[3]
+diff --git a/nsc b/nsc
+old mode 100644
+new mode 100755

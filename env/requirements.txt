@@ -1,0 +1,6 @@
+# SENSAAS modern stack (linux-64 / glibc >= 2.35 / Python 3.13)
+# rdkit 2026.09.2, numpy 2.5.5, perl come from conda-forge (see environment.yml).
+# The only pip dependency of the sensaas code itself is open3d; its transitive
+# deps (dash, flask, werkzeug, nbformat, ipywidgets, plotly, ...) are pulled in
+# automatically by pip (no --no-deps needed with 0.20.0).
+open3d==0.20.0
