@@ -113,3 +113,17 @@ perl $REPO/sensaas-bioisostere.pl $REPO/examples/7jjg_B_VCD.sdf lib1.sdf 2 $REPO
 ## 6. 测试目录
 
 `/public/gkxiao/sensaas_test/`：`n26_py1`（sensaas-py）、`n26_ex5`（bioisostere）、`n26_flex1`（flex）、`n26_sensaas`（原始 sensaas）、`n26_cicp`（sensaasCICP）、`n26_rdkit`（rdkit 脚本与 utils）、`old_compat`（旧环境回归）；旧环境产物 `ex1..ex5,py1,flex1,req1` 仍在。
+
+## 7. Windows（2026-12-22 实测通过）
+
+同一份 `environment.yml` 可在 Windows 上直接建环境（conda-forge 的 rdkit 2026.09.2 / numpy 2.5.5 / perl 5.44.0 均有 win-64 包；open3d 0.20.0 有 cp313-win_amd64 wheel，由 yml 的 pip 段自动装）：
+
+```bat
+C:/Users/gkxiao/miniforge3/Scripts/conda.exe env create -n sensaas26 -f environment.yml -y
+call C:/Users/gkxiao/miniforge3/condabin/conda.bat activate sensaas26
+```
+
+- Windows 布局：`<env>\python.exe`、`<env>\bin\perl.exe`（perl544.dll 也在 `bin`，所以 `bin` 必须在 PATH 上）、`<env>\Library\bin`。
+- 静音：`install.sh` 的 activate.d 片段仅 bash 生效；Windows 用 site-level `.pth` 即可（git-bash 里跑 `bash install.sh`，或手工把 `zz_sensaas_silence.pth` 放进 `<env>\Lib\site-packages\`）。
+- 验证（本机 Win11，16 核）：`python -c "import rdkit, open3d"` OK；7jjg_B_VCD 母核替换（`-db test.sdf`，skill `sensaas_scaffold_hop`）全流程 1 min 49 s ~ 1 min 57 s，4 条命中、top-1 去环丙基嘧啶 1.548–1.553，与 Linux（21 s）结果一致。日志目录 `C:/Users/gkxiao/WorkBuddy/2026-12-21-13-38-27/win_test/out_test*`。
+- 结论：sensaas26 不是 Linux 专属；Linux 上已建好的那个环境目录本身是 linux-64 二进制不能拷贝到 Windows，但按 environment.yml 重建即可。

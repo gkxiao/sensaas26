@@ -1,7 +1,8 @@
 # SENSAAS 2026 迁移版（sensaas26）
 
 把 [SENSAAS](https://github.com/SENSAAS) 家族的 4 个工具（`sensaas`、`sensaas-bioisostere`、`sensaas-py`、`sensaas-flex`）
-迁移到 **Python 3.13 + RDKit 2026.09.2 + NumPy 2.5.5 + Open3D 0.20.0** 的版本，附带环境配方（`env/`）与改动补丁（`patches/`）。
+迁移到 **Python 3.13 + RDKit 2026.09.2 + NumPy 2.5.5 + Open3D 0.20.0** 的版本，附带环境配方（`env/`）、改动补丁（`patches/`）
+以及一个骨架跃迁 skill（`cadd_skills/sensaas_scaffold_hop`，见 §3.2）。
 
 - 原始项目作者：SENSAAS 团队（Univ. Côte d'Azur / IPMC / I3S），DOI: 10.1016/j.ejmech.2026.119041 等。
   本仓库**仅提供兼容性修改**（环境配方 + 小补丁），原始代码版权归原作者。
@@ -22,9 +23,15 @@ sensaas26/
 ├── sensaas-py/             # 纯 Python 版 SENSAAS，已打补丁
 ├── sensaas-flex/           # 柔性/片段重组版 SENSAAS，已打补丁
 ├── patches/                # 4 个仓库相对上游 main 的 `git apply` 可用 diff
-└── sensaas_extras/         # 可选：并行加速封装（不改上游源码）
-    ├── meta-sensaas-par.py # 按 source 片段并行的 meta-sensaas 封装
-    └── README.md
+├── sensaas_extras/         # 可选：并行加速封装（不改上游源码）
+│   ├── meta-sensaas-par.py # 按 source 片段并行的 meta-sensaas 封装
+│   └── README.md
+└── cadd_skills/            # 可选：CADD skill（agent / 命令行用）
+    └── sensaas_scaffold_hop/  # 骨架跃迁（scaffold hopping）skill，见 §3.2
+        ├── SKILL.md          # 用法、输入约定、流程、输出、坑
+        ├── meta.json         # skill 元数据
+        ├── scripts/scaffold_hop.py  (+ run_scaffold_hop.sh)
+        └── references/7jjg_example.md
 ```
 
 ## 2. 安装环境（两步）
@@ -36,6 +43,18 @@ mamba env create -n sensaas26 -f env/environment.yml -y    # 约 1–2 min
 mamba activate sensaas26
 bash env/install.sh                                        # pip 装 open3d==0.20.0 + 自检（断言版本）
 ```
+
+**Windows 10/11 x64** 用同一份 `env/environment.yml` 重建即可（conda-forge 的 rdkit 2026.09.2 / numpy 2.5.5 / perl 5.44
+均有 win-64 包；open3d 0.20.0 有 cp313-win_amd64 wheel，由 yml 的 pip 段自动装）。已在 Win11 16 核实测通过（见 §5、`env/README.md` §7）：
+
+```bat
+conda env create -n sensaas26 -f env\environment.yml -y
+call <miniforge>\condabin\conda.bat activate sensaas26
+```
+
+- Windows 下 python 在 `<env>\python.exe`、perl 在 `<env>\bin\perl.exe`（`perl544.dll` 同目录，需保持在 PATH 上），`conda activate` 后即可直接 `perl` / `python`；
+- `install.sh` 的 `activate.d` 片段只对 bash 生效：Windows 把其第 2b 步写的 `zz_sensaas_silence.pth` 放到 `<env>\Lib\site-packages\` 即可（或直接在 git-bash 里 `bash env/install.sh`）；
+- 已建好的 Linux 环境目录本身是 linux-64 二进制，不能拷给 Windows/macOS，需按 yml 重建。
 
 `install.sh` 会向 `$CONDA_PREFIX/etc/conda/activate.d/` 写一个 `sensaas_py313_compat.sh`，
 设 `PYTHONWARNINGS=ignore::SyntaxWarning`，用来静音旧脚本里 94 处非 raw 正则字符串（`'\s+'` 等）在
@@ -98,6 +117,40 @@ SENSAAS_PARALLEL=24 perl sensaas-bioisostere.pl ...                             
 - 分数随 `randomizesdf` 的随机流有小幅波动（与多跑几次同量级，top-1 不变）。
 
 `-p` 之前的旧写法是把并发放在外围：`sensaas_extras/meta-sensaas-par.py`（不改上游、用法相同）仍保留可用，但已不必需。
+
+### 3.2 骨架跃迁 skill（`cadd_skills/sensaas_scaffold_hop`）
+
+把上面的流程封成一个可复用的 skill（给 AI agent 或命令行用，规格见 `cadd_skills/sensaas_scaffold_hop/SKILL.md`）：
+**输入参比分子 SDF + 要替换的母核原子索引（1-based，含显式 H）+ 片段库（默认 `all` = 全部内置库）**，
+自动拆片段定位母核（`lea3d-MAKE_FGTS_LIB.pl` → `lib1.sdf fgt N`）→ 逐库跑 `sensaas-bioisostere.pl` 全流程（内部已走 `-p` 并行）
+→ 跨库按 canonical SMILES 去重、按 `SENSAAS-SCORE = gfit + hfit` 降序，输出对齐到参比坐标系的候选 SDF / TSV / Markdown 报告。
+
+```bash
+export SENSAAS_DIR=$PWD/sensaas-bioisostere     # 本仓库自带；不设则用作者服务器路径
+python cadd_skills/sensaas_scaffold_hop/scripts/scaffold_hop.py \
+    -ref sensaas-bioisostere/examples/7jjg_B_VCD.sdf \
+    -atoms "2 3 4 5 22 23 18 20 21" -db all -o out_all
+```
+
+| 参数 | 说明 |
+|---|---|
+| `-ref` | 参比分子 SDF（多记录只取第一条；V2000，建议带显式 H） |
+| `-atoms` | 要替换的母核原子编号：`"2 3 4 5 22 23 18 20 21"`、`2,3,4`、`1-5` 或 `@atoms.txt`；**1-based，按 SDF atom block 顺序，含显式氢** |
+| `-db` | 片段库：默认 `all`（`db/*.sdf` 全部 7 个库），或 `drug,pdb3` 等子集；`--list-db` 列出可用库 |
+| `-o` / `-p` / `-l` / `--top` / `--force` | 输出目录 / 并行 worker 数（默认 `min(24, cpu//4)`，经 `SENSAAS_PARALLEL` 传给 `meta-sensaas.py`） / `meta-sensaas.py -l`（默认 2） / Top 条数（默认 20） / 忽略 `status.json` 强制重跑 |
+
+输出（`out_all/`）：`merged_bioisosteres.sdf`（属性 `HOP_RANK/HOP_SCORE/HOP_DB/HOP_DB_SOURCE_NUMBER/HOP_SMILES/HOP_FORMULA/HOP_MW/HOP_FOUND_IN/SENSAAS-SCORE`）、
+`top_hits.sdf`、`summary.tsv`、`summary.md`、`run_info.json`、`list-atoms.txt`、`step1_make_fgts_lib.log`，每库中间产物在 `db_<name>/`；
+每库完成后写 `status.json`，重跑同一命令自动续跑（`--force` 重跑）。脚本会自动把 `SENSAAS_ENV`（默认作者服务器 sensaas26）
+的 python / perl 加到子进程 PATH，找不到 RDKit 时会自动用该 env 的 python 重新执行自己。
+
+实测（7jjg 母核 `2 3 4 5 22 23 18 20 21` → `lib1.sdf fgt 2` = `*c1cc(C2(*)CC2)nc(*)n1`）：
+- `-db test`（9 分子 → 过滤 6 → 重建/命中 4）：Linux 128 核机 **21 s**；Windows 11 16 核机 **1 min 49 s ~ 1 min 57 s**（`-p` 自动 4）；
+  top-1 恒为去环丙基嘧啶 `C[C@@H]1COCCN1c1cc(S(C)(=O)=O)nc(-c2cccc3[nH]ccc23)n1`（1.54–1.55），其余 1.40 / 0.6–0.75 / 0.55–0.65；
+- `-db drug`（4378 → 过滤 854 → 重建/命中 225 → 去重 211）：**17 min**（`-p 24`），best 1.557；top-2 单环嘧啶 1.483、
+  top-3 噁唑 1.469、top-4/5 稠合氮杂环 1.465/1.434（前 20 均保留 `SO2Me` + 吲哚侧链）；
+- 全库（7 个库合计）估算约 5–6 h。详细记录见 `cadd_skills/sensaas_scaffold_hop/references/7jjg_example.md`。
+
 ## 4. 相对上游的改动
 
 ### 4.1 源码补丁（旧环境 3 条 + 新环境 4 条 + 并行 1 条）
@@ -132,6 +185,8 @@ SENSAAS_PARALLEL=24 perl sensaas-bioisostere.pl ...                             
 | `sensaas-flex` P04035-7 | 0.589 → **0.888** | 0.588 → 0.899（轮次随机，初值相同） |
 | `sensaas-bioisostere` 官方示例 | 4 个结果，top-1 稳定 **1.54–1.55**（`C[C@@H]1COCCN1c1cc(S(C)(=O)=O)nc(-c2cccc3[nH]ccc23)n1`），其余随 `randomizesdf` 波动；并行后全流程 22 s | top-1/top-2 结构一致（80 s） |
 | `rdkit-confs.py` / `rdkit-min-iter(-long).py` / `CalcLigRMSD.py` / `rdkit-symmFitRMSD.py` | 通过 | 通过 |
+| skill `sensaas_scaffold_hop -db test`（7jjg） | Linux 21 s；Windows 11（16 核）1 min 49 s ~ 1 min 57 s；4 个命中，top-1 同上，数值与 Linux 一致 | — |
+| skill `sensaas_scaffold_hop -db drug`（7jjg） | 4378 → 854 → 225 → 去重 211，best 1.557，17 min（`-p 24`，128 核） | — |
 
 ## 6. 许可与致谢
 
